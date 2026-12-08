@@ -1,22 +1,23 @@
-// Neon Striker — entry program for make.fun soccer bounty (Node 22).
-// The game itself is the static site in game/ (open game/index.html in a desktop
-// browser; it plays offline with keyboard and mouse, no network request). This
-// program hands the entry in: it copies game/ and screenshots/ beside this file
-// into the output directory and writes dossier.json there with the vendored
-// make.fun library.
-// Locally:  mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
+// Entry builder for the Neon Striker soccer submission.
+//
+// The playable part is a plain static site under game/ — open its
+// index.html locally and it runs offline. This script is only the
+// packaging step: it stages game/ plus screenshots/ into the output
+// folder and asks the bundled make.fun helper to produce dossier.json
+// for that staged copy.
+//
+// Try it by hand:
+//   MAKEFUN_OUTPUT_DIR=/tmp/soccer-out node main.ts
 
 import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier, DossierError, type DossierCaps } from './vendor/makefun-game.ts';
 
-const here = fileURLToPath(new URL('.', import.meta.url));
-const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
-
-// The scorer's caps for this bounty: at most 4 screenshots, each at most
-// 256 KiB; game/ at most 993 entries and 48 MiB in all.
-const caps: DossierCaps = {
+// Size limits handed to the dossier builder. Screenshots are capped at
+// four files of 256 KiB each; the game tree may hold up to 993 entries
+// totalling 48 MiB.
+const LIMITS: DossierCaps = {
   text_max_bytes: 163840,
   screenshots: { max: 4, max_bytes: 262144 },
   game_max_files: 993,
@@ -24,18 +25,35 @@ const caps: DossierCaps = {
   game_path_max_bytes: 1000,
 };
 
-mkdirSync(out, { recursive: true });
-cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
-mkdirSync(join(out, 'screenshots'), { recursive: true });
-if (existsSync(join(here, 'screenshots'))) {
-  cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
+const sourceDir = fileURLToPath(new URL('.', import.meta.url));
+const outputDir = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+
+function stageFolder(name: string): void {
+  const from = join(sourceDir, name);
+  const to = join(outputDir, name);
+  mkdirSync(to, { recursive: true });
+  if (existsSync(from)) {
+    cpSync(from, to, { recursive: true });
+  }
 }
 
+mkdirSync(outputDir, { recursive: true });
+
+// game/ is required, so copy it directly and let a missing folder throw.
+cpSync(join(sourceDir, 'game'), join(outputDir, 'game'), { recursive: true });
+
+// screenshots/ is optional; still create the folder in the output so the
+// dossier builder always sees the expected layout.
+stageFolder('screenshots');
+
 try {
-  writeFileSync(join(out, 'dossier.json'), buildDossier(out, caps));
-  console.log('dossier.json written to ' + out);
-} catch (err) {
-  if (!(err instanceof DossierError)) throw err;
-  console.error('buildDossier refused this entry: ' + err.message);
+  const dossier = buildDossier(outputDir, LIMITS);
+  writeFileSync(join(outputDir, 'dossier.json'), dossier);
+  console.log(`dossier.json written to ${outputDir}`);
+} catch (error) {
+  if (!(error instanceof DossierError)) {
+    throw error;
+  }
+  console.error(`buildDossier refused this entry: ${error.message}`);
   process.exitCode = 1;
 }
